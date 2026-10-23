@@ -13,8 +13,7 @@
   "permissions": ["storage", "activeTab", "scripting"],
   "host_permissions": [
     "*://provision.vauto.app.coxautoinc.com/*",
-    "https://fliplogic-backend-production-192d.up.railway.app/*",
-    "http://localhost:4000/*"
+    "https://fliplogic-backend-production-192d.up.railway.app/*"
   ],
   "content_scripts": [
     {

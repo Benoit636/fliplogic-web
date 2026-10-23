@@ -2,6 +2,21 @@ import { getConfig, setConfig } from './config.js';
 
 const app = document.getElementById('app');
 
+// The capture preview renders values read straight off vAuto's own page
+// (VIN, make/model/trim, etc.) — content this extension doesn't control.
+// Escaping before it goes into innerHTML keeps a stray '<' in scraped page
+// data from being interpreted as markup in a context that holds the
+// FlipLogic login token.
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[ch]));
+}
+
 function sendToBackground(message) {
   return chrome.runtime.sendMessage(message);
 }
@@ -34,7 +49,7 @@ function renderLogin(error) {
       <input id="password" type="password" autocomplete="current-password" />
     </div>
     <button id="loginBtn" type="button">Log in</button>
-    ${error ? `<p class="error">${error}</p>` : ''}
+    ${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
   `;
   document.getElementById('loginBtn').addEventListener('click', async () => {
     const email = document.getElementById('email').value.trim();
@@ -60,8 +75,8 @@ async function openManualEntry() {
 function fallbackNotice(title, body) {
   return `
     <div class="preview">
-      <p style="margin:0 0 8px; font-weight:600;">${title}</p>
-      <p style="margin:0; color:var(--ink-soft);">${body}</p>
+      <p style="margin:0 0 8px; font-weight:600;">${escapeHtml(title)}</p>
+      <p style="margin:0; color:var(--ink-soft);">${escapeHtml(body)}</p>
     </div>
     <button id="manualBtn" type="button" class="secondary">Enter appraisal manually</button>
   `;
@@ -74,7 +89,7 @@ function setCaptureArea(html) {
 async function renderCapture(user) {
   app.innerHTML = `
     <div class="status-row">
-      <span class="who">Logged in as <b>${user?.email || 'you'}</b></span>
+      <span class="who">Logged in as <b>${escapeHtml(user?.email || 'you')}</b></span>
       <button id="logoutBtn" type="button" class="link-btn">Log out</button>
     </div>
     <div id="captureArea"><p class="loading">Checking this tab…</p></div>
@@ -118,7 +133,7 @@ function renderPreview(payload) {
   setCaptureArea(`
     <div class="preview">
       <dl>
-        ${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v ?? '—'}</dd>`).join('')}
+        ${rows.map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v ?? '—')}</dd>`).join('')}
       </dl>
     </div>
     <button id="submitBtn" type="button">Send to FlipLogic</button>
