@@ -62,14 +62,18 @@ export function connectOptions(state, indexes) {
     const o = options[Number(i)];
     if (!o) continue;
     if (config.pilotMode && o.platform !== 'facebook') continue; // pilot: Facebook Pages only
-    const existing = get('SELECT id FROM accounts WHERE dealership_id = ? AND platform = ? AND external_id = ?', tenantId(), o.platform, o.external_id);
+    const existing = get('SELECT id, mode FROM accounts WHERE dealership_id = ? AND platform = ? AND external_id = ?', tenantId(), o.platform, o.external_id);
     if (existing) {
       saveTokens(existing.id, o);
-      updateRow('accounts', existing.id, { mode: 'live', display_name: o.display_name, enabled: 1, last_error: null }, [
+      // A practice account that becomes a real Page starts locked, like any newly connected Page.
+      const lock = existing.mode !== 'live' ? { publish_allowed: 0, is_test: 0 } : {};
+      updateRow('accounts', existing.id, { mode: 'live', display_name: o.display_name, enabled: 1, last_error: null, ...lock }, [
         'mode',
         'display_name',
         'enabled',
         'last_error',
+        'publish_allowed',
+        'is_test',
       ]);
       connected.push(existing.id);
     } else {

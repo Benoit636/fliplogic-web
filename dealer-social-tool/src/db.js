@@ -355,6 +355,16 @@ const MIGRATIONS = [
   UPDATE accounts SET publish_allowed = 1 WHERE mode = 'simulated';
   ALTER TABLE posts ADD COLUMN publish_check TEXT NOT NULL DEFAULT '{}';
   `,
+  // 9: security review: per-user AI chats, login limits that survive restarts, approvals tied to the text reviewed
+  `
+  ALTER TABLE chat_messages ADD COLUMN user_id INTEGER;
+  CREATE TABLE login_attempts (
+    key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL DEFAULT 0,
+    reset_at INTEGER NOT NULL
+  );
+  ALTER TABLE posts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 export { MIGRATIONS };
 

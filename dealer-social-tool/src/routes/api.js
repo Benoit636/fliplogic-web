@@ -249,19 +249,19 @@ api.post('/posts/:id/submit', (req, res) => res.json(submitForApproval(id(req)))
 api.post('/posts/:id/mark-posted', (req, res) => {
   const post = getPost(id(req));
   if (!post) throw httpError(404, 'Post not found');
-  if (!isApproved(post) && req.session.role === 'admin') approvePost(post.id, 'user', req.session.user);
+  if (!isApproved(post) && req.session.role === 'admin') approvePost(post.id, 'user', req.session.user, { revision: req.body?.revision });
   res.json(markPostedManually(id(req), { url: req.body?.url }));
 });
-api.post('/posts/:id/approve', admin, (req, res) => res.json(approvePost(id(req), 'user', req.session.user)));
+api.post('/posts/:id/approve', admin, (req, res) => res.json(approvePost(id(req), 'user', req.session.user, { revision: req.body?.revision })));
 api.post('/posts/:id/reject', admin, (req, res) => res.json(rejectPost(id(req), req.body?.reason)));
-api.post('/posts/:id/schedule', admin, (req, res) => res.json(schedulePost(id(req), req.body?.scheduled_at, { approver: req.session.user })));
+api.post('/posts/:id/schedule', admin, (req, res) => res.json(schedulePost(id(req), req.body?.scheduled_at, { approver: req.session.user, revision: req.body?.revision })));
 api.post('/posts/:id/unschedule', admin, (req, res) => res.json(unschedulePost(id(req))));
 api.post('/posts/:id/publish', admin, async (req, res) => {
   const post = getPost(id(req));
   if (!post) throw httpError(404, 'Post not found');
   requireActive();
   // Publishing by hand counts as approval.
-  if (['draft', 'pending_approval', 'rejected', 'failed'].includes(post.status) || !post.approved_at) approvePost(post.id, 'user', req.session.user);
+  if (['draft', 'pending_approval', 'rejected', 'failed'].includes(post.status) || !post.approved_at) approvePost(post.id, 'user', req.session.user, { revision: req.body?.revision });
   res.json(await publishPost(post.id, 'user'));
 });
 api.post('/posts/:id/rewrite', async (req, res) => {
@@ -272,7 +272,8 @@ api.post('/posts/:id/rewrite', async (req, res) => {
 });
 api.post('/posts/approve-batch', admin, (req, res) => {
   const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
-  res.json(ids.map((pid) => approvePost(Number(pid), 'user', req.session.user)));
+  const revisions = req.body?.revisions && typeof req.body.revisions === 'object' ? req.body.revisions : {};
+  res.json(ids.map((pid) => approvePost(Number(pid), 'user', req.session.user, { revision: revisions[pid] })));
 });
 
 // --- photos ---
@@ -308,10 +309,10 @@ api.post('/chat', async (req, res) => {
   if (!message) throw httpError(400, 'message is required');
   if (message.length > 4000) throw httpError(400, 'Message is too long');
   const conversationId = String(req.body?.conversation_id || crypto.randomUUID()).slice(0, 64);
-  const result = await chat(conversationId, message);
+  const result = await chat(conversationId, message, { userId: req.session.user.id, role: req.session.role });
   res.json({ conversation_id: conversationId, ...result });
 });
-api.get('/chat/:conversationId', (req, res) => res.json(conversationTranscript(req.params.conversationId)));
+api.get('/chat/:conversationId', (req, res) => res.json(conversationTranscript(req.params.conversationId, { userId: req.session.user.id })));
 
 // --- autopilot ---
 api.get('/autopilot/rules', (req, res) => res.json(listRules()));

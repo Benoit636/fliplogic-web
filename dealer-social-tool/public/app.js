@@ -127,11 +127,11 @@ function postCard(p, { actions = true } = {}) {
     ? ''
     : `<div class="row">
       <button class="small" data-edit="${p.id}">${admin || ['draft', 'rejected', 'failed'].includes(p.status) ? 'Edit' : 'Open'}</button>
-      ${admin && ['pending_approval', 'draft', 'rejected'].includes(p.status) ? `<button class="small good" data-approve="${p.id}">Approve</button>` : ''}
+      ${admin && ['pending_approval', 'draft', 'rejected'].includes(p.status) ? `<button class="small good" data-approve="${p.id}" data-rev="${p.revision || 0}">Approve</button>` : ''}
       ${admin && p.status === 'pending_approval' ? `<button class="small danger" data-reject="${p.id}">Reject</button>` : ''}
       ${!admin && ['draft', 'rejected'].includes(p.status) ? `<button class="small primary" data-submit="${p.id}">Send for approval</button>` : ''}
       ${approvedPost(p) && !live ? `<button class="small primary" data-kit="${p.id}">Ready to post…</button>` : ''}
-      ${admin && live && !['published', 'publishing'].includes(p.status) ? `<button class="small" data-publish="${p.id}">Publish now</button>` : ''}
+      ${admin && live && !['published', 'publishing'].includes(p.status) ? `<button class="small" data-publish="${p.id}" data-rev="${p.revision || 0}">Publish now</button>` : ''}
       ${p.external_url ? `<a class="btn small" href="${esc(p.external_url)}" target="_blank" rel="noopener">View ↗</a>` : ''}
     </div>`;
   return `<div class="post-card" data-post="${p.id}">
@@ -151,7 +151,7 @@ function bindPostActions(root, refresh) {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.edit) return openPostEditor(Number(b.dataset.edit), refresh);
-    if (b.dataset.approve) return act(b, () => api('POST', `/posts/${b.dataset.approve}/approve`), 'Approved · ready to post').then(refresh);
+    if (b.dataset.approve) return act(b, () => api('POST', `/posts/${b.dataset.approve}/approve`, { revision: Number(b.dataset.rev) }), 'Approved · ready to post').then(refresh);
     if (b.dataset.submit) return act(b, () => api('POST', `/posts/${b.dataset.submit}/submit`), 'Sent for approval').then(refresh);
     if (b.dataset.kit) return openPostKit(Number(b.dataset.kit), refresh);
     if (b.dataset.reject) {
@@ -163,7 +163,7 @@ function bindPostActions(root, refresh) {
       if (!confirm('Publish this post right now?')) return;
       return act(
         b,
-        () => api('POST', `/posts/${b.dataset.publish}/publish`),
+        () => api('POST', `/posts/${b.dataset.publish}/publish`, { revision: Number(b.dataset.rev) }),
         (p) => (p.status === 'published' ? 'Published 🎉' : `Failed: ${p.error}`),
       ).then(refresh);
     }
@@ -256,8 +256,8 @@ async function openPostEditor(id, onChange = () => {}) {
     act(
       e.target,
       async () => {
-        await api('PATCH', `/posts/${id}`, payload());
-        return api('POST', `/posts/${id}/approve`);
+        const saved = await api('PATCH', `/posts/${id}`, payload());
+        return api('POST', `/posts/${id}/approve`, { revision: saved.revision });
       },
       'Approved',
     ).then((r) => {
@@ -275,8 +275,8 @@ async function openPostEditor(id, onChange = () => {}) {
       e.target,
       async () => {
         const body = payload();
-        await api('PATCH', `/posts/${id}`, body);
-        return api('POST', `/posts/${id}/schedule`, { scheduled_at: body.scheduled_at || new Date().toISOString() });
+        const saved = await api('PATCH', `/posts/${id}`, body);
+        return api('POST', `/posts/${id}/schedule`, { scheduled_at: body.scheduled_at || new Date().toISOString(), revision: saved.revision });
       },
       (r) => `Scheduled for ${fmtDate(r.scheduled_at)}`,
     ).then((r) => r && done()),
@@ -288,8 +288,8 @@ async function openPostEditor(id, onChange = () => {}) {
       act(
         e.target,
         async () => {
-          await api('PATCH', `/posts/${id}`, payload());
-          return api('POST', `/posts/${id}/publish`);
+          const saved = await api('PATCH', `/posts/${id}`, payload());
+          return api('POST', `/posts/${id}/publish`, { revision: saved.revision });
         },
         (r) => (r.status === 'published' ? 'Published 🎉' : `Failed: ${r.error}`),
       ).then((r) => r && done()),
@@ -509,7 +509,7 @@ views.studio = async () => {
       ? `<button class="good small" id="studio-approve-all">Approve all</button>`
       : '';
     const all = $('#studio-approve-all');
-    if (all) all.onclick = (e) => act(e.target, () => api('POST', '/posts/approve-batch', { ids: batch.map((p) => p.id) }), 'All approved').then(renderOut);
+    if (all) all.onclick = (e) => act(e.target, () => api('POST', '/posts/approve-batch', { ids: batch.map((p) => p.id), revisions: Object.fromEntries(batch.map((p) => [p.id, p.revision || 0])) }), 'All approved').then(renderOut);
   };
   bindPostActions($('#studio-out'), renderOut);
   $('#studio-form').onsubmit = async (e) => {
@@ -539,7 +539,7 @@ views.approvals = async () => {
   const all = $('#approve-all');
   if (all)
     all.onclick = (e) =>
-      act(e.target, () => api('POST', '/posts/approve-batch', { ids: posts.map((p) => p.id) }), `${posts.length} posts approved`).then(() => route());
+      act(e.target, () => api('POST', '/posts/approve-batch', { ids: posts.map((p) => p.id), revisions: Object.fromEntries(posts.map((p) => [p.id, p.revision || 0])) }), `${posts.length} posts approved`).then(() => route());
 };
 
 views.calendar = async () => {
@@ -1339,7 +1339,9 @@ views.team = async () => {
       const r = await act(e.submitter, () => api('POST', '/team/invites', Object.fromEntries(new FormData(e.target))));
       if (!r) return;
       toast(r.emailed ? 'Invite emailed' : 'Invite created');
-      $('#invite-link').innerHTML = `${r.emailed ? 'If the email doesn’t arrive, send' : 'Email is not set up yet, so send'} this link to that person only (it works once): <input readonly value="${esc(r.invite_url)}" style="margin-top:4px">`;
+      $('#invite-link').innerHTML = r.invite_url
+        ? `Email is not set up yet, so send this link to that person only (it works once): <input readonly value="${esc(r.invite_url)}" style="margin-top:4px">`
+        : 'The invite link was emailed to that person. If it doesn’t arrive, check the address and invite them again.';
       setTimeout(route, r.emailed ? 0 : 60_000);
     };
   view.onclick = (e) => {
@@ -2086,13 +2088,13 @@ async function finish(mode, live, when) {
       post = await api('POST', `/posts/${p.id}/submit`);
       outcome = 'submitted';
     } else if (connected && mode === 'publish') {
-      post = await api('POST', `/posts/${p.id}/publish`);
+      post = await api('POST', `/posts/${p.id}/publish`, { revision: post.revision });
       outcome = post.status === 'published' ? 'published' : 'failed';
     } else if (connected && mode === 'schedule') {
-      post = await api('POST', `/posts/${p.id}/schedule`, { scheduled_at: when });
+      post = await api('POST', `/posts/${p.id}/schedule`, { scheduled_at: when, revision: post.revision });
       outcome = 'scheduled';
     } else if (!connected && mode !== 'draft') {
-      post = await api('POST', `/posts/${p.id}/approve`);
+      post = await api('POST', `/posts/${p.id}/approve`, { revision: post.revision });
       outcome = 'manual';
     }
     results.push({ post, outcome });

@@ -8,7 +8,7 @@ import { randomToken } from '../crypto.js';
 import { tenantId } from '../tenant.js';
 import { httpError } from './errors.js';
 import { get, run } from '../db.js';
-import { assertPublicUrl } from '../net.js';
+import { fetchPublicUrl, readLimited } from '../net.js';
 
 const SIGNATURES = [
   { ext: 'jpg', test: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
@@ -17,6 +17,16 @@ const SIGNATURES = [
 ];
 
 export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
+function folderBytes(dir) {
+  let total = 0;
+  for (const name of fs.readdirSync(dir)) {
+    try {
+      total += fs.statSync(path.join(dir, name)).size;
+    } catch {}
+  }
+  return total;
+}
 
 /** Save an uploaded photo; returns its site-relative URL ("/media/<dealership>/<file>"). */
 export function savePhoto(buffer) {
@@ -30,6 +40,9 @@ export function savePhoto(buffer) {
   if (!type) throw httpError(400, 'That file is not a JPG, PNG or WebP photo');
   const dir = path.join(config.mediaDir, String(tenantId()));
   fs.mkdirSync(dir, { recursive: true });
+  if (folderBytes(dir) + buffer.length > config.mediaQuotaMb * 1024 * 1024) {
+    throw httpError(507, `Your photo storage is full (${config.mediaQuotaMb} MB). Contact support to get more space.`);
+  }
   const name = `${randomToken(16)}.${type.ext}`;
   fs.writeFileSync(path.join(dir, name), buffer);
   return { url: `/media/${tenantId()}/${name}` };
@@ -65,29 +78,16 @@ export async function importRemotePhoto(sourceUrl) {
   const cached = get('SELECT media_url FROM media_imports WHERE dealership_id = ? AND source_url = ?', tenantId(), url);
   if (cached && mediaFileExists(cached.media_url)) return { url: cached.media_url };
 
-  let current = url;
-  for (let hop = 0; hop < 4; hop++) {
-    try {
-      await assertPublicUrl(current);
-    } catch (err) {
-      throw httpError(400, err.message);
-    }
-    let res;
-    try {
-      res = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(15_000), headers: { accept: 'image/*' } });
-    } catch {
-      throw httpError(502, 'Couldn’t reach the photo’s website');
-    }
-    if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location')) {
-      current = new URL(res.headers.get('location'), current).href;
-      continue;
-    }
-    if (!res.ok) throw httpError(502, `Couldn’t download that photo (HTTP ${res.status})`);
-    if (Number(res.headers.get('content-length') || 0) > MAX_PHOTO_BYTES) throw httpError(413, 'Photos must be under 10 MB');
-    const buffer = Buffer.from(await res.arrayBuffer());
-    const saved = savePhoto(buffer);
-    run('INSERT OR REPLACE INTO media_imports (dealership_id, source_url, media_url) VALUES (?, ?, ?)', tenantId(), url, saved.url);
-    return saved;
+  let res;
+  try {
+    ({ res } = await fetchPublicUrl(url, { headers: { accept: 'image/*' }, timeoutMs: 15_000 }));
+  } catch (err) {
+    if (/private network|Invalid URL|Only http|redirects too many/.test(err.message)) throw httpError(400, err.message);
+    throw httpError(502, 'Couldn’t reach the photo’s website');
   }
-  throw httpError(502, 'That photo link redirects too many times');
+  if (!res.ok) throw httpError(502, `Couldn’t download that photo (HTTP ${res.status})`);
+  const buffer = await readLimited(res, MAX_PHOTO_BYTES, 'Photos must be under 10 MB');
+  const saved = savePhoto(buffer);
+  run('INSERT OR REPLACE INTO media_imports (dealership_id, source_url, media_url) VALUES (?, ?, ?)', tenantId(), url, saved.url);
+  return saved;
 }

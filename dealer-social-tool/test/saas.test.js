@@ -231,7 +231,11 @@ test('HTTP: signup → dashboard, CSRF header, roles, admin', async () => {
 
   assert.equal((await owner('GET', '/api/admin/overview')).status, 403);
   const boss = client();
-  await boss('POST', '/api/auth/signup', { name: 'Boss', email: 'boss@platform.example', password: 'password123', dealership_name: 'Platform Demo' });
+  // The platform-owner email can't be claimed through signup (or a dealership's own invite): only the server sets it up.
+  assert.equal((await boss('POST', '/api/auth/signup', { name: 'Boss', email: 'boss@platform.example', password: 'password123', dealership_name: 'Platform Demo' })).status, 403);
+  const { createDealerWithAdmin } = await import('../src/services/setup.js');
+  const setup = createDealerWithAdmin({ name: 'Platform Demo', adminEmail: 'boss@platform.example' });
+  await boss('POST', `/api/auth/invite/${new URL(setup.invite_url).searchParams.get('token')}/accept`, { name: 'Boss', password: 'password123' });
   const overview = await boss('GET', '/api/admin/overview');
   assert.equal(overview.status, 200);
   assert.ok(overview.data.totals.dealerships >= 2);

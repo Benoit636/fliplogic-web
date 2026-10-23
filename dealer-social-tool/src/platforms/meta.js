@@ -1,19 +1,24 @@
 // Facebook Pages + Instagram Business publishing through the Meta Graph API.
 // Account.external_id = Page ID (facebook) or IG business user ID (instagram);
 // Account.access_token = a long-lived Page access token (Page tokens from a long-lived user token do not expire).
+import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { request } from './http.js';
 
 export const graphUrl = (p) => `https://graph.facebook.com/${config.metaGraphVersion}/${p}`;
 
+// appsecret_proof: proves each call comes from our server (a leaked token alone can't be used elsewhere
+// once "Require app secret" is on in the Meta app's advanced settings).
+export const appSecretProof = (token) => (token && config.metaAppSecret ? crypto.createHmac('sha256', config.metaAppSecret).update(token).digest('hex') : '');
+const auth = (token) => (token ? { access_token: token, ...(appSecretProof(token) && { appsecret_proof: appSecretProof(token) }) } : {});
+
 async function graph(method, pathName, token, params = {}) {
   if (method === 'GET') {
     const url = new URL(graphUrl(pathName));
-    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-    if (token) url.searchParams.set('access_token', token);
+    for (const [k, v] of Object.entries({ ...params, ...auth(token) })) url.searchParams.set(k, v);
     return (await request(url.toString())).body;
   }
-  return (await request(graphUrl(pathName), { method, json: { ...params, access_token: token } })).body;
+  return (await request(graphUrl(pathName), { method, json: { ...params, ...auth(token) } })).body;
 }
 
 export const facebookAdapter = {
@@ -24,7 +29,7 @@ export const facebookAdapter = {
       // Our own image is uploaded directly, so Facebook doesn't need to download it from our server.
       const form = new FormData();
       form.set('caption', text);
-      form.set('access_token', account.access_token);
+      for (const [k, v] of Object.entries(auth(account.access_token))) form.set(k, v);
       form.set('source', new Blob([post.photoFile.buffer], { type: post.photoFile.type }), post.photoFile.name);
       result = (await request(graphUrl(`${account.external_id}/photos`), { method: 'POST', multipart: form, timeout: 120_000 })).body;
     } else if (photo) result = await graph('POST', `${account.external_id}/photos`, account.access_token, { url: photo, caption: text });

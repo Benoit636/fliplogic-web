@@ -2,7 +2,7 @@ import { all, get, run, getDb, updateRow, parseJson, logActivity, nowIso } from 
 import { normaliseVehicle, readInventory, parseCsv } from '../shared/inventory-csv.js';
 import { decrypt } from '../crypto.js';
 import { tenantId } from '../tenant.js';
-import { assertPublicUrl } from '../net.js';
+import { fetchPublicUrl, readLimited } from '../net.js';
 import { httpError } from './errors.js';
 
 const FIELDS = ['stock_number', 'vin', 'year', 'make', 'model', 'trim', 'condition', 'price', 'mileage', 'exterior_color', 'features', 'photos', 'status', 'detail_url', 'is_demo'];
@@ -288,24 +288,15 @@ export async function downloadFeed(raw) {
     url.password = '';
   }
   const host = url.host;
-  for (let hop = 0; hop < 4; hop++) {
-    await assertPublicUrl(url.href);
-    const res = await fetch(url, { redirect: 'manual', headers: url.host === host ? headers : { accept: headers.accept }, signal: AbortSignal.timeout(60_000) });
-    if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location')) {
-      url = new URL(res.headers.get('location'), url);
-      continue;
-    }
-    if (!res.ok) throw new Error(`Feed download failed: HTTP ${res.status}`);
-    if (Number(res.headers.get('content-length') || 0) > MAX_FEED_BYTES) throw new Error('The feed is larger than 50 MB');
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > MAX_FEED_BYTES) throw new Error('The feed is larger than 50 MB');
-    try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(buf);
-    } catch {
-      return new TextDecoder('windows-1252').decode(buf);
-    }
+  // The login is only sent to the feed's own host, never to a host it redirects to.
+  const { res } = await fetchPublicUrl(url.href, { timeoutMs: 60_000, headersFor: (u) => (u.host === host ? headers : { accept: headers.accept }) });
+  if (!res.ok) throw new Error(`Feed download failed: HTTP ${res.status}`);
+  const buf = await readLimited(res, MAX_FEED_BYTES, 'The feed is larger than 50 MB');
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    return new TextDecoder('windows-1252').decode(buf);
   }
-  throw new Error('The feed address redirects too many times');
 }
 
 /**

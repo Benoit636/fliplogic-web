@@ -78,6 +78,7 @@ const TOOLS = [
   },
   {
     name: 'update_vehicle',
+    admin: true, // same rule as the app: only a Dealer Admin can do this
     description: 'Update a vehicle: mark it sold/pending/available or change its price (a lower price enables a price-drop post).',
     schema: z.object({
       vehicle_id: z.number().int(),
@@ -134,16 +135,22 @@ const TOOLS = [
       hashtags: z.array(z.string()).optional(),
       scheduled_at: z.string().optional(),
     }),
-    run: ({ post_id, ...patch }) => brief(updatePost(post_id, patch, 'bot')),
+    run: ({ post_id, ...patch }, { role }) => {
+      const post = getPost(post_id);
+      if (post && role !== 'admin' && ['approved', 'scheduled'].includes(post.status)) throw new Error('Only a Dealer Admin can edit an approved post');
+      return brief(updatePost(post_id, patch, 'bot'));
+    },
   },
   {
     name: 'schedule_post',
+    admin: true, // same rule as the app: only a Dealer Admin can do this
     description: 'Put a post on the calendar at a time. In assist mode the post waits for human approval before it can go out.',
     schema: z.object({ post_id: z.number().int(), scheduled_at: z.string() }),
     run: ({ post_id, scheduled_at }) => brief(schedulePost(post_id, scheduled_at, { actor: 'bot', autopilot: isAutopilot() })),
   },
   {
     name: 'publish_post_now',
+    admin: true, // same rule as the app: only a Dealer Admin can do this
     description: 'Publish a post immediately. Works for posts a human already approved, or any post when the dealership is in autopilot mode.',
     schema: z.object({ post_id: z.number().int() }),
     run: async ({ post_id }) => {
@@ -160,6 +167,7 @@ const TOOLS = [
   },
   {
     name: 'delete_post',
+    admin: true, // same rule as the app: only a Dealer Admin can do this
     description: 'Delete a post that is not published yet.',
     schema: z.object({ post_id: z.number().int() }),
     run: ({ post_id }) => {
@@ -224,6 +232,7 @@ const TOOLS = [
   },
   {
     name: 'save_autopilot_rule',
+    admin: true, // same rule as the app: only a Dealer Admin can do this
     description:
       'Create a recurring rule (omit rule_id) or update one (give rule_id). days_of_week: 0=Sunday … 6=Saturday. time_of_day is 24h HH:MM in the dealership local time. Vehicle post types pick the right vehicle automatically each run.',
     schema: z.object({
@@ -240,19 +249,25 @@ const TOOLS = [
   },
 ];
 
-export const TOOL_DEFINITIONS = TOOLS.map((t) => {
+const allowed = (tool, role) => !tool.admin || role === 'admin';
+const DEFINITIONS = TOOLS.map((t) => {
   const { $schema, ...input_schema } = z.toJSONSchema(t.schema);
   return { name: t.name, description: t.description, input_schema };
 });
 
-/** Run a tool call; returns { ok, result } or { ok: false, error }. Never throws. */
-export async function executeTool(name, input) {
+/** The tools the person chatting may use: Dealer Staff never see the Dealer Admin tools. */
+export const toolDefinitions = (role = 'staff') => DEFINITIONS.filter((d) => allowed(TOOLS.find((t) => t.name === d.name), role));
+export const TOOL_DEFINITIONS = DEFINITIONS;
+
+/** Run a tool call for a person with `role`; returns { ok, result } or { ok: false, error }. Never throws. */
+export async function executeTool(name, input, { role = 'staff' } = {}) {
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool) return { ok: false, error: `Unknown tool ${name}` };
+  if (!allowed(tool, role)) return { ok: false, error: 'Only a Dealer Admin can do this. Ask a Dealer Admin, or do it in the app.' };
   const parsed = tool.schema.safeParse(input ?? {});
   if (!parsed.success) return { ok: false, error: `Invalid input: ${parsed.error.message}` };
   try {
-    return { ok: true, result: await tool.run(parsed.data) };
+    return { ok: true, result: await tool.run(parsed.data, { role }) };
   } catch (err) {
     return { ok: false, error: err.message };
   }

@@ -19,6 +19,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const publicUser = (u) => u && { id: u.id, email: u.email, name: u.name, is_superadmin: isSuperadmin(u) };
 
 export const isSuperadmin = (user) => !!user && config.superadminEmails.includes(String(user.email).toLowerCase());
+// Platform-owner emails can only be given an account by the server itself (create-dealer, or the /admin console),
+// never by a dealership's own invite or by self-serve signup: the email alone grants the Admin console.
+const isReservedEmail = (email) => config.superadminEmails.includes(String(email || '').trim().toLowerCase());
+const RESERVED_EMAIL = 'This email is reserved for the platform owner. Ask the platform owner to set it up.';
 
 function checkPassword(password, email = '') {
   if (typeof password !== 'string' || password.length < MIN_PASSWORD) throw httpError(400, `Password must be at least ${MIN_PASSWORD} characters`);
@@ -104,6 +108,7 @@ export function listUserDealerships(userId) {
 export function signup({ name, email, password, dealershipName, timezone }) {
   if (!config.allowSignup) throw httpError(403, 'New dealerships are set up by invitation. Ask your dealership admin for an invite.');
   if (!dealershipName?.trim()) throw httpError(400, 'Dealership name is required');
+  if (isReservedEmail(email)) throw httpError(403, RESERVED_EMAIL);
   const { user, dealership } = transaction(() => {
     const user = createUser({ email, name, password });
     const dealership = createDealership({ name: dealershipName, timezone });
@@ -130,23 +135,25 @@ export function addDealershipForUser(user, { name, timezone }) {
   });
 }
 
-// Simple in-memory brute-force protection per email and per IP.
-const attempts = new Map();
+// Brute-force protection per email and per IP, kept in the database so a restart doesn't reset it.
+const WINDOW_MS = 15 * 60_000;
 export function throttle(key, max = 10) {
   const now = Date.now();
-  const entry = attempts.get(key) || { count: 0, reset: now + 15 * 60_000 };
-  if (now > entry.reset) Object.assign(entry, { count: 0, reset: now + 15 * 60_000 });
-  entry.count++;
-  attempts.set(key, entry);
-  if (entry.count > max) throw httpError(429, 'Too many attempts. Try again in 15 minutes.');
+  if (Math.random() < 0.01) run('DELETE FROM login_attempts WHERE reset_at < ?', now);
+  const entry = get('SELECT count, reset_at FROM login_attempts WHERE key = ?', key);
+  const count = entry && now <= entry.reset_at ? entry.count + 1 : 1;
+  const resetAt = entry && now <= entry.reset_at ? entry.reset_at : now + WINDOW_MS;
+  run('INSERT OR REPLACE INTO login_attempts (key, count, reset_at) VALUES (?, ?, ?)', key, count, resetAt);
+  if (count > max) throw httpError(429, 'Too many attempts. Try again in 15 minutes.');
 }
+const clearAttempts = (key) => run('DELETE FROM login_attempts WHERE key = ?', key);
 
 export function login({ email, password, ip = '' }) {
   throttle(`email:${String(email).toLowerCase()}`);
   if (ip) throttle(`ip:${ip}`, 60); // dealerships share one office IP
   const user = getUserByEmail(email || '');
   if (!user || !verifyPassword(String(password || ''), user.password_hash)) throw httpError(401, 'Wrong email or password');
-  attempts.delete(`email:${String(email).toLowerCase()}`);
+  clearAttempts(`email:${String(email).toLowerCase()}`);
   return { user: publicUser(user), token: createSession(user.id) };
 }
 
@@ -228,6 +235,7 @@ export function createInvite(dealershipId, { email, role = 'staff', invitedBy = 
 
 export async function inviteMember(dealershipId, inviter, { email, role = 'staff' }) {
   checkEmail(email);
+  if (isReservedEmail(email) && !inviter.is_superadmin) throw httpError(403, RESERVED_EMAIL);
   const team = listTeam(dealershipId);
   const pendingOthers = team.invites.filter((i) => i.email.toLowerCase() !== String(email).trim().toLowerCase()).length;
   runWithTenant(dealershipId, () => requireRoom('users', team.members.length + pendingOthers, 'team members'));
@@ -241,7 +249,8 @@ export async function inviteMember(dealershipId, inviter, { email, role = 'staff
     actionUrl: invite.invite_url,
     actionLabel: 'Accept invite',
   });
-  return { invite_url: invite.invite_url, emailed: delivered };
+  // The link goes only to the invited address when email works; it is shown to the inviter only when it can't be emailed.
+  return delivered ? { emailed: true } : { invite_url: invite.invite_url, emailed: false };
 }
 
 export function inviteInfo(token) {
@@ -260,6 +269,11 @@ export function acceptInvite(token, { name, password, sessionUser } = {}) {
       const ok = (sessionUser && sessionUser.id === user.id) || (password && verifyPassword(password, user.password_hash));
       if (!ok) throw httpError(401, 'Log in with this email to accept the invite');
     } else {
+      // Defence in depth: a reserved email only gets an account from a server-issued invite (or the platform owner's).
+      if (isReservedEmail(invite.email)) {
+        const inviter = invite.invited_by ? get('SELECT * FROM users WHERE id = ?', invite.invited_by) : null;
+        if (invite.invited_by && !isSuperadmin(inviter)) throw httpError(403, RESERVED_EMAIL);
+      }
       user = createUser({ email: invite.email, name, password });
     }
     run('INSERT OR IGNORE INTO memberships (user_id, dealership_id, role) VALUES (?, ?, ?)', user.id, invite.dealership_id, invite.role);

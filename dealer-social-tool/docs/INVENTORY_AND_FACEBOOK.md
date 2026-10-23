@@ -85,6 +85,8 @@ What each result means:
    Instagram and Messenger are not requested.
 4. **App settings → Basic**: copy the **App ID** and **App secret** into the server's environment
    (`META_APP_ID`, `META_APP_SECRET`; on Render: *Environment*). Never put them in the website or in a file in Git.
+   Then in **App settings → Advanced**, turn on **Require app secret**: Social Dealer signs every call with it, so a
+   Page token copied elsewhere can't be used.
 5. While the app is in *Development* mode only people with a role on the app (add yourself and the Dealer Admin
    under **App roles**) can connect Pages. That is enough for the pilot. *App Review* is needed later for other
    dealerships.

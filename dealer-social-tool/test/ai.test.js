@@ -92,7 +92,7 @@ test('the bot runs tools, keeps append-only history, and respects assist mode', 
     return { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Drafted 2 posts for your approval.' }] };
   };
 
-  const result = await mods.agent.chat('conv-1', 'Post our new F-150');
+  const result = await mods.agent.chat('conv-1', 'Post our new F-150', { role: 'admin' });
   assert.match(result.reply, /Drafted 2 posts/);
   assert.deepEqual(
     result.actions.map((a) => [a.tool, a.ok]),
@@ -117,7 +117,7 @@ test('the bot runs tools, keeps append-only history, and respects assist mode', 
   assert.equal(transcript.length, 2);
 
   // A follow-up message replays the full stored history.
-  await mods.agent.chat('conv-1', 'Thanks');
+  await mods.agent.chat('conv-1', 'Thanks', { role: 'admin' });
   assert.equal(requests.at(-1).body.messages.length, 5);
 });
 
@@ -127,7 +127,7 @@ test('invalid tool input is reported back to the model instead of crashing', asy
     n === 1
       ? { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'tu_1', name: 'schedule_post', input: { post_id: 'abc' } }] }
       : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Sorry about that.' }] };
-  const result = await mods.agent.chat('conv-2', 'schedule it');
+  const result = await mods.agent.chat('conv-2', 'schedule it', { role: 'admin' });
   assert.equal(result.actions[0].ok, false);
   assert.match(requests[1].body.messages.at(-1).content[0].content, /Invalid input/);
 });

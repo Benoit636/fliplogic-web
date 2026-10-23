@@ -3,7 +3,7 @@
 // vehicle page. Only the dealership's own site, only pages robots.txt allows, with its crawl delay, one page per vehicle.
 import { all, get, run, logActivity, parseJson } from '../db.js';
 import { tenantId } from '../tenant.js';
-import { assertPublicUrl } from '../net.js';
+import { fetchPublicUrl, readLimited } from '../net.js';
 import { getDealership } from './dealership.js';
 import { presentVehicle, vehicleTitle } from './inventory.js';
 import { httpError } from './errors.js';
@@ -52,25 +52,18 @@ export function robotsAllows(robots, path) {
 
 // ---------- reading a vehicle page ----------
 
+const MAX_PAGE_BYTES = 5 * 1024 * 1024;
+
 async function fetchPublic(url, { accept = 'text/html' } = {}) {
-  let current = new URL(url);
-  for (let hop = 0; hop < 4; hop++) {
-    await assertPublicUrl(current.href);
-    const res = await fetch(current, { redirect: 'manual', headers: { 'user-agent': USER_AGENT, accept }, signal: AbortSignal.timeout(30_000) });
-    if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location')) {
-      current = new URL(res.headers.get('location'), current);
-      continue;
-    }
-    const buf = Buffer.from(await res.arrayBuffer());
-    let text;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
-    } catch {
-      text = new TextDecoder('windows-1252').decode(buf);
-    }
-    return { status: res.status, text, url: current.href };
+  const { res, url: final } = await fetchPublicUrl(url, { headers: { 'user-agent': USER_AGENT, accept } });
+  const buf = await readLimited(res, MAX_PAGE_BYTES, 'The page is larger than 5 MB');
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    text = new TextDecoder('windows-1252').decode(buf);
   }
-  throw new Error('Too many redirects');
+  return { status: res.status, text, url: final.href };
 }
 
 const asArray = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);

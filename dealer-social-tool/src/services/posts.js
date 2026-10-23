@@ -149,7 +149,10 @@ export function updatePost(id, fields, actor = 'user') {
   if (patch.scheduled_at !== undefined) patch.scheduled_at = checkDate(patch.scheduled_at);
   if (patch.platform && !PLATFORMS[patch.platform]) throw httpError(400, 'Unknown platform');
   checkVehicle(patch.vehicle_id);
-  updateRow('posts', id, patch, ['platform', 'post_type', 'title', 'content', 'hashtags', 'media', 'image_idea', 'vehicle_id', 'scheduled_at', 'design', 'language']);
+  const EDITABLE = ['platform', 'post_type', 'title', 'content', 'hashtags', 'media', 'image_idea', 'vehicle_id', 'scheduled_at', 'design', 'language'];
+  updateRow('posts', id, patch, EDITABLE);
+  // Every edit is a new revision: an approval names the revision the Dealer Admin reviewed (see checkRevision).
+  if (EDITABLE.some((k) => patch[k] !== undefined)) run('UPDATE posts SET revision = revision + 1 WHERE id = ? AND dealership_id = ?', id, tenantId());
   // The bot editing an approved post sends it back for human review in assist mode.
   if (actor === 'bot' && !isAutopilot() && ['approved', 'scheduled'].includes(post.status)) {
     setStatus(id, 'pending_approval');
@@ -206,10 +209,20 @@ export function submitForApproval(id, actor = 'user') {
   return getPost(id);
 }
 
+/**
+ * A Dealer Admin approves what they saw. When the app says which revision that was and the post has been edited
+ * since (for example by a staff member while it waited), the approval is refused so the new text gets reviewed.
+ */
+export function checkRevision(post, revision) {
+  if (revision === undefined || revision === null || revision === '') return;
+  if (Number(revision) !== Number(post.revision || 0)) throw httpError(409, 'This post was changed since you opened it. Review the new version, then approve it.');
+}
+
 /** Approve a post. If it has a future time it is queued, otherwise it waits in "approved". */
-export function approvePost(id, actor = 'user', approver = null) {
+export function approvePost(id, actor = 'user', approver = null, { revision } = {}) {
   const post = requirePost(id);
   if (LOCKED.includes(post.status)) throw httpError(409, `Post is already ${post.status}`);
+  checkRevision(post, revision);
   assertPromotable(post);
   const status = post.scheduled_at ? 'scheduled' : 'approved';
   setStatus(id, status, { error: null, ...approval(approver) });
@@ -229,9 +242,10 @@ export function rejectPost(id, reason = '', actor = 'user') {
  * Put a post on the calendar. Humans approve by scheduling; the bot only
  * gets straight to "scheduled" when the dealership runs in autopilot mode.
  */
-export function schedulePost(id, scheduledAt, { actor = 'user', autopilot = false, approver = null } = {}) {
+export function schedulePost(id, scheduledAt, { actor = 'user', autopilot = false, approver = null, revision } = {}) {
   const post = requirePost(id);
   if (LOCKED.includes(post.status)) throw httpError(409, `Post is already ${post.status}`);
+  checkRevision(post, revision);
   const when = checkDate(scheduledAt) || nowIso();
   const alreadyApproved = !!post.approved_at && ['approved', 'scheduled'].includes(post.status);
   const approved = actor === 'user' || autopilot || alreadyApproved;

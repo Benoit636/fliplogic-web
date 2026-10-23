@@ -35,6 +35,8 @@ export const config = {
   backupDir: env.BACKUP_DIR || './data/backups',
   // Uploaded vehicle photos. They are served publicly at /media so Facebook/Instagram can fetch them.
   mediaDir: env.MEDIA_DIR || './data/media',
+  // Most photo storage one dealership can use (MB), so one account can't fill the shared disk.
+  mediaQuotaMb: Number(env.MEDIA_QUOTA_MB || 1024),
   trialDays: Number(env.TRIAL_DAYS || 14),
   // Self-serve signup (anyone can create a dealership). Off in production unless ALLOW_SIGNUP=1:
   // during the pilot, dealerships are created with `npm run create-dealer` and staff join by invite.
