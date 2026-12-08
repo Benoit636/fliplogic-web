@@ -22,7 +22,7 @@ the only thing read from Facebook is the dealership's own published post, to che
 
 The one place customer details are collected is the **appointment form** behind each vehicle's 📅 booking link
 (name, phone, email, preferred time, with the customer's consent). Only Dealer Admins see them, and they are deleted
-after 12 months. See [`RENDEZ_VOUS.md`](RENDEZ_VOUS.md) (in French), which includes a 7-day test plan.
+after 12 months. See [`APPOINTMENTS.md`](APPOINTMENTS.md) ([français](RENDEZ_VOUS.md)), which includes a 7-day test plan.
 
 ## Roles
 

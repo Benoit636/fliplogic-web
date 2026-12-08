@@ -1,5 +1,7 @@
 # Rendez-vous à partir des posts de véhicules
 
+*English version: [`APPOINTMENTS.md`](APPOINTMENTS.md).*
+
 Chaque véhicule de l’inventaire a son propre **lien de rendez-vous**. Le client clique le lien dans le post,
 remplit un court formulaire (français ou anglais) et la demande arrive :
 
