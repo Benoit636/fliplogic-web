@@ -1,7 +1,7 @@
 // In-browser stand-in for the Dealer Social server, so the real dashboard can be tried with
 // sample data and no account. It answers the same /api routes; nothing leaves the browser.
 (function () {
-  const STORE_KEY = 'dealer-social-demo-v5';
+  const STORE_KEY = 'dealer-social-demo-v6';
   // Same goals, fields and template copy as the real server.
   let OBJ = null;
   const objectivesReady = import('./shared/objectives.js').then((m) => {
@@ -121,6 +121,13 @@
     vehicles.forEach((v, i) => Object.assign(v, { vin: VINS[i], source: 'feed', last_seen_at: iso(t - 23 * 60_000), detail_url: `https://www.example-dealer.com/inventory/${v.year}-${v.make}-${v.model}-${v.stock_number}`.toLowerCase().replace(/\s+/g, '-') }));
     Object.assign(vehicles[5], { is_demo: true, mileage: 1450 });
     vehicles[4].removed_at = iso(t - 2 * DAY);
+    // Each vehicle's own appointment link (the real app serves the bilingual form at this address).
+    vehicles.forEach((v) => (v.booking_url = `https://your-app-address/rdv/demo${v.stock_number.toLowerCase()}`));
+    const title = (v) => [v.year, v.make, v.model, v.trim].join(' ');
+    const appointments = [
+      { id: 1, vehicle_id: 2, vehicle_title: title(vehicles[1]), stock_number: vehicles[1].stock_number, name: 'Marie Leblanc', phone: '(506) 555-0142', email: 'marie.leblanc@example.com', preferred_at: iso(t + 1.7 * DAY), language: 'fr', source: 'facebook', consent_contact: true, consent_marketing: true, status: 'received', notified: 1, created_at: iso(t - 3 * 3600_000) },
+      { id: 2, vehicle_id: 4, vehicle_title: title(vehicles[3]), stock_number: vehicles[3].stock_number, name: 'Paul Cormier', phone: '(506) 555-0187', email: 'paul.cormier@example.com', preferred_at: iso(t + 0.9 * DAY), language: 'en', source: 'instagram', consent_contact: true, consent_marketing: false, status: 'confirmed', confirmed_for: iso(t + 0.9 * DAY), confirmed_by: 'Demo Manager', confirmed_at: iso(t - 1 * 3600_000), notified: 1, created_at: iso(t - 1.2 * DAY) },
+    ];
 
     const syncs = [1, 2, 3, 4, 5].map((h, i) => ({
       id: 6 - h, started_at: iso(t - (h * 60 - 37) * 60_000), finished_at: iso(t - (h * 60 - 37) * 60_000 + 4000), ok: 1, trigger: 'schedule', format: 'meta-xml',
@@ -128,7 +135,7 @@
       message: i === 2 ? '7 vehicles: 1 updated (price), 6 unchanged' : '7 vehicles: no changes',
     }));
     const s = {
-      syncs, validation: null, validating_since: 0,
+      syncs, validation: null, validating_since: 0, appointments,
       dealership: d, vehicles, posts: [], inbox: [], activity: [], chats: {}, usage: { ai_posts: 0, ai_chat_turns: 0 }, seq: 100,
       accounts: [
         { id: 1, platform: 'facebook', display_name: 'Riverside Motors – Test Page', mode: 'live', external_id: 'demo', has_token: true, token_hint: '••••demo', enabled: true, publish_allowed: 1, is_test: 1, last_error: null },
@@ -690,6 +697,21 @@
         return { connected: (body.indexes || []).length };
       }
       return options.map(([platform, display_name], index) => ({ index, platform, display_name, external_id: 'demo', already_connected: state.accounts.some((x) => x.platform === platform && x.display_name === display_name && x.mode === 'live') }));
+    }
+    if (a === 'appointments') {
+      state.appointments = state.appointments || [];
+      if (method === 'GET') return q.status ? state.appointments.filter((r) => r.status === q.status) : state.appointments.slice().sort((x, y) => y.id - x.id);
+      const r = state.appointments.find((x) => x.id === idOf(b));
+      if (!r) throw err(404, 'Appointment request not found');
+      if (method === 'DELETE') {
+        state.appointments = state.appointments.filter((x) => x !== r);
+        return null;
+      }
+      if (body.status === 'confirmed') {
+        const m = String(body.confirmed_for || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
+        Object.assign(r, { status: 'confirmed', confirmed_for: m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]).toISOString() : r.preferred_at, confirmed_by: 'Demo Manager', confirmed_at: iso(now()) });
+      } else Object.assign(r, { status: 'received', confirmed_for: null, confirmed_by: null, confirmed_at: null });
+      return r;
     }
     if (a === 'inventory') {
       if (b === 'syncs') return { feed_configured: !!d.inventory_feed_url, feed: d.inventory_feed_url ? `${(d.inventory_feed_url.match(/^https?:\/\/[^/…]+/) || [''])[0]}/…` : '', every_minutes: d.inventory_sync_minutes || 60, last_synced_at: d.feed_last_synced_at, last_error: '', failures: 0, syncs: state.syncs || [] };

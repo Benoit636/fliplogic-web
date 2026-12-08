@@ -1,6 +1,7 @@
 import { all, get, run, getDb, updateRow, parseJson, logActivity, nowIso } from '../db.js';
 import { normaliseVehicle, readInventory, parseCsv } from '../shared/inventory-csv.js';
-import { decrypt } from '../crypto.js';
+import { decrypt, randomToken } from '../crypto.js';
+import { config } from '../config.js';
 import { tenantId } from '../tenant.js';
 import { fetchPublicUrl, readLimited } from '../net.js';
 import { httpError } from './errors.js';
@@ -9,9 +10,12 @@ const FIELDS = ['stock_number', 'vin', 'year', 'make', 'model', 'trim', 'conditi
 
 export { parseCsv };
 
+/** The vehicle's own appointment page ("Book a test drive"). `source` says where the click came from. */
+export const bookingUrl = (v, source = '') => (v?.booking_token ? `${config.appUrl}/rdv/${v.booking_token}${source ? `?src=${encodeURIComponent(source)}` : ''}` : '');
+
 export function presentVehicle(row) {
   if (!row) return row;
-  return { ...row, photos: parseJson(row.photos, []), sold_celebrated: !!row.sold_celebrated, is_demo: !!row.is_demo };
+  return { ...row, photos: parseJson(row.photos, []), sold_celebrated: !!row.sold_celebrated, is_demo: !!row.is_demo, booking_url: bookingUrl(row) };
 }
 
 export function vehicleTitle(v) {
@@ -67,7 +71,7 @@ export function getVehicle(id) {
 }
 
 export function createVehicle(input, { source = 'manual' } = {}) {
-  const v = { ...clean(input), source, last_seen_at: source === 'manual' ? null : nowIso() };
+  const v = { ...clean(input), source, last_seen_at: source === 'manual' ? null : nowIso(), booking_token: randomToken(12) };
   assertUnique(v);
   const keys = Object.keys(v);
   const { lastInsertRowid } = run(

@@ -50,6 +50,8 @@ const EDITABLE = [
   'caption_language',
   'call_to_action_fr',
   'compliance_notes_fr',
+  'appointment_emails',
+  'booking_links',
 ];
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const DEALER_NUMBER = /^\d{3,6}$/;
@@ -109,6 +111,11 @@ export function updateDealership(fields) {
   if (fields.timezone && !isValidTimeZone(fields.timezone)) throw httpError(400, 'Unknown time zone');
   if (fields.crm_lead_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fields.crm_lead_email)) throw httpError(400, 'CRM lead email is not a valid email address');
   if (fields.inventory_feed_url && !/^https?:\/\//i.test(fields.inventory_feed_url)) throw httpError(400, 'Feed URL must start with http(s)://');
+  if (fields.appointment_emails) {
+    const list = String(fields.appointment_emails).split(/[\s,;]+/).filter(Boolean);
+    if (list.length > 5 || list.some((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))) throw httpError(400, 'Appointment emails: up to 5 valid addresses, separated by commas');
+    fields = { ...fields, appointment_emails: list.join(', ') };
+  }
   if (fields.name !== undefined && !String(fields.name).trim()) throw httpError(400, 'Dealership name is required');
   if (fields.website && !/^https?:\/\/[^\s]+\.[^\s]+$/i.test(fields.website)) throw httpError(400, 'Website must be a full address, like https://www.yourdealer.ca');
   for (const key of ['brand_color', 'accent_color']) {
@@ -119,6 +126,7 @@ export function updateDealership(fields) {
   }
   const patch = { ...fields };
   if (patch.feed_marks_sold !== undefined) patch.feed_marks_sold = patch.feed_marks_sold ? 1 : 0;
+  if (patch.booking_links !== undefined) patch.booking_links = patch.booking_links ? 1 : 0;
   if (patch.inventory_sync_minutes !== undefined) {
     const m = Number(patch.inventory_sync_minutes);
     if (!Number.isInteger(m) || m < 15 || m > 1440) throw httpError(400, 'Sync every 15 to 1440 minutes');

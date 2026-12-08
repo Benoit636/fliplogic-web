@@ -2,6 +2,7 @@
 // inventory feeds, trial reminders and nightly backups.
 import { config } from '../config.js';
 import { all, get, run, logActivity, backupDatabase, nowIso } from '../db.js';
+import { purgeOldAppointments } from './appointments.js';
 import { runWithTenant } from '../tenant.js';
 import { entitlements } from '../plans.js';
 import { runDueRules, dealershipsWithDueRules } from './autopilot.js';
@@ -95,6 +96,7 @@ export async function tick() {
         await sendMonthlyReports();
       }
       run('DELETE FROM sessions WHERE expires_at < ?', nowIso());
+      purgeOldAppointments();
       const today = new Date().toISOString().slice(0, 10);
       if (today !== lastBackupDay && config.env !== 'test') {
         lastBackupDay = today;

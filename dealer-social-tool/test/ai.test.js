@@ -61,7 +61,8 @@ test('generator sends a structured-output request with fallbacks and fills missi
   const { getVehicle } = await import('../src/services/inventory.js');
   const res = await mods.generator.generatePostVariants({ postType: 'vehicle_spotlight', vehicle: getVehicle(1), platforms: ['facebook', 'x'] });
   assert.equal(res.engine, 'claude');
-  assert.equal(res.variants[0].content, 'Meet the F-150!');
+  assert.equal(res.variants[0].content.split('\n\n')[0], 'Meet the F-150!');
+  assert.match(res.variants[0].content, /📅 Book a test drive: .*\/rdv\/[\w-]+\?src=facebook$/, 'the vehicle’s booking link is added on Facebook');
   assert.deepEqual(res.variants[0].hashtags, ['#Ford']);
   assert.equal(res.variants[1].platform, 'x', 'missing platform falls back to a template');
 

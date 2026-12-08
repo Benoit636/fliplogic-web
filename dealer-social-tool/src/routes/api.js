@@ -48,6 +48,7 @@ import { listTeam, inviteMember, revokeInvite, changeRole, removeMember } from '
 import { createCheckout, createPortal, stripeEnabled } from '../services/billing.js';
 import { oauthStatus, startOAuth, pendingOptions, connectOptions } from '../services/oauth.js';
 import { httpError } from '../services/errors.js';
+import { listAppointments, setAppointmentStatus, deleteAppointment } from '../services/appointments.js';
 import { savePhoto, cleanMediaList, importRemotePhoto, MAX_PHOTO_BYTES } from '../services/media.js';
 
 /** Routes for the logged-in user's current dealership. Mounted behind requireDealership. */
@@ -341,6 +342,14 @@ api.post('/inbox/:id/escalate', async (req, res) => res.json(await escalateMessa
 api.get('/analytics', (req, res) => res.json(analyticsSummary(Math.min(365, Math.max(1, Number(req.query.days || 30))))));
 api.post('/analytics/refresh', async (req, res) => res.json({ updated: await refreshMetrics() }));
 
+// --- appointment requests (customer details: Dealer Admins only) ---
+api.get('/appointments', admin, (req, res) => res.json(listAppointments({ status: req.query.status })));
+api.patch('/appointments/:id', admin, (req, res) => res.json(setAppointmentStatus(id(req), req.body || {}, req.session.user)));
+api.delete('/appointments/:id', admin, (req, res) => {
+  deleteAppointment(id(req));
+  res.status(204).end();
+});
+
 // --- team ---
 api.get('/team', (req, res) => res.json(listTeam(tenantId())));
 api.post('/team/invites', admin, async (req, res) => res.status(201).json(await inviteMember(tenantId(), req.session.user, req.body || {})));
@@ -372,6 +381,7 @@ api.get('/export', admin, (req, res) => {
     posts: rows('posts'),
     autopilot_rules: rows('autopilot_rules'),
     inbox_messages: rows('inbox_messages'),
+    appointment_requests: rows('appointment_requests'),
     activity_log: rows('activity_log'),
   });
 });

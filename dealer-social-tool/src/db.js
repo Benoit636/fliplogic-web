@@ -365,6 +365,37 @@ const MIGRATIONS = [
   );
   ALTER TABLE posts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
   `,
+  // 10: appointment requests from a booking link on each vehicle post
+  `
+  ALTER TABLE vehicles ADD COLUMN booking_token TEXT;
+  UPDATE vehicles SET booking_token = lower(hex(randomblob(12))) WHERE booking_token IS NULL;
+  CREATE UNIQUE INDEX idx_vehicles_booking_token ON vehicles(booking_token);
+  ALTER TABLE dealerships ADD COLUMN appointment_emails TEXT NOT NULL DEFAULT '';
+  ALTER TABLE dealerships ADD COLUMN booking_links INTEGER NOT NULL DEFAULT 1;
+  CREATE TABLE appointment_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dealership_id INTEGER NOT NULL REFERENCES dealerships(id) ON DELETE CASCADE,
+    vehicle_id INTEGER REFERENCES vehicles(id) ON DELETE SET NULL,
+    vehicle_title TEXT NOT NULL DEFAULT '',
+    stock_number TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    email TEXT NOT NULL,
+    preferred_at TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'fr',
+    source TEXT NOT NULL DEFAULT '',
+    consent_contact INTEGER NOT NULL DEFAULT 0,
+    consent_marketing INTEGER NOT NULL DEFAULT 0,
+    consent_text TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'received',
+    confirmed_for TEXT,
+    confirmed_by TEXT,
+    confirmed_at TEXT,
+    notified INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT ${NOW}
+  );
+  CREATE INDEX idx_appointment_requests ON appointment_requests(dealership_id, status, id);
+  `,
 ];
 export { MIGRATIONS };
 

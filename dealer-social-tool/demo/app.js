@@ -324,11 +324,49 @@ const typeOptions = (selected) =>
     .join('');
 
 async function refreshBadges() {
+  // Each count on its own: one that is switched off (the inbox during the pilot) must not hide the others.
+  const count = async (sel, path) => {
+    try {
+      $(sel).textContent = (await api('GET', path)).length || '';
+    } catch {}
+  };
+  await Promise.all([
+    count('#count-approvals', '/posts?status=pending_approval'),
+    state.meta?.pilot_mode ? null : count('#count-inbox', '/inbox?status=new'),
+    isAdmin() ? count('#count-appointments', '/appointments?status=received') : null,
+  ]);
+}
+
+/** A vehicle's appointment link, ready to paste in an Instagram story or anywhere else. */
+function showBookingLink(url) {
+  const links = { instagram: `${url}?src=instagram`, other: url };
+  const { el } = openModal(
+    'Appointment link',
+    `<div class="stack">
+      <p class="small muted" style="margin:0">Facebook posts made in Create Post already include this link. For Instagram, add it to a story with the <strong>Link</strong> sticker (links in Instagram captions can’t be clicked).</p>
+      <label class="field"><span>For an Instagram story</span><input readonly value="${esc(links.instagram)}" data-link="instagram"></label>
+      <label class="field"><span>Anywhere else (Messenger, email, text)</span><input readonly value="${esc(links.other)}" data-link="other"></label>
+      <div class="row"><button class="primary" data-copy="instagram">Copy for Instagram</button><button data-copy="other">Copy other link</button><a class="btn" href="${esc(url)}" target="_blank" rel="noopener">Open the form ↗</a></div>
+    </div>`,
+  );
+  el.onclick = (e) => {
+    const k = e.target.closest('[data-copy]')?.dataset.copy;
+    if (k) copyText(links[k], $(`[data-link="${k}"]`, el));
+  };
+}
+
+/** Copy to the clipboard, or select the text when the browser refuses (some in-app browsers). */
+async function copyText(text, input = null) {
   try {
-    const [pending, inbox] = await Promise.all([api('GET', '/posts?status=pending_approval'), api('GET', '/inbox?status=new')]);
-    $('#count-approvals').textContent = pending.length || '';
-    $('#count-inbox').textContent = inbox.length || '';
-  } catch {}
+    await navigator.clipboard.writeText(text);
+    toast('Copied');
+  } catch {
+    if (input) {
+      input.focus();
+      input.select();
+    }
+    toast(`Copy this link: ${text}`);
+  }
 }
 
 // ---------- views ----------
@@ -854,7 +892,7 @@ function vehicleCard(v, { admin }) {
       </div>
     </div>
     <div class="veh-price">${money(v.price)}${v.previous_price > v.price ? `<div class="small" style="color:var(--good)">↓ from ${money(v.previous_price)}</div>` : ''}</div>
-    <div class="veh-actions">${v.status === 'available' || v.status === 'sold' ? `<a class="btn small primary" href="${createHref}">✨ Create post</a>` : ''}${v.detail_url ? `<a class="btn small" href="${esc(v.detail_url)}" target="_blank" rel="noopener">Website ↗</a>` : ''}${admin ? `<button class="small" data-vedit="${v.id}">Edit</button><button class="small danger" data-vdel="${v.id}" aria-label="Delete">✕</button>` : ''}</div>
+    <div class="veh-actions">${v.status === 'available' || v.status === 'sold' ? `<a class="btn small primary" href="${createHref}">✨ Create post</a>` : ''}${v.detail_url ? `<a class="btn small" href="${esc(v.detail_url)}" target="_blank" rel="noopener">Website ↗</a>` : ''}${v.booking_url && v.status === 'available' && !v.removed_at ? `<button class="small" data-vbook="${esc(v.booking_url)}" title="Copy this vehicle’s appointment link">📅 Booking link</button>` : ''}${admin ? `<button class="small" data-vedit="${v.id}">Edit</button><button class="small danger" data-vdel="${v.id}" aria-label="Delete">✕</button>` : ''}</div>
   </div>`;
 }
 
@@ -983,6 +1021,7 @@ views.inventory = async () => {
     if (!b) return;
     if (b.dataset.vedit) openVehicleEditor(vehicles.find((v) => v.id === Number(b.dataset.vedit)), load);
     if (b.dataset.vdel && confirm('Delete this vehicle from inventory?')) act(b, () => api('DELETE', `/vehicles/${b.dataset.vdel}`), 'Deleted').then(load);
+    if (b.dataset.vbook) showBookingLink(b.dataset.vbook);
   };
   await load();
 };
@@ -1022,6 +1061,79 @@ function openRuleEditor(rule, done) {
     });
   };
 }
+
+// ---------- appointment requests (from the booking link on vehicle posts) ----------
+const APPT_STATUS = { received: ['Request received', 'warn'], confirmed: ['Appointment confirmed', 'good'] };
+const dealerTime = (iso) =>
+  iso ? new Date(iso).toLocaleString(undefined, { timeZone: state.dealership?.timezone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
+/** ISO time → "YYYY-MM-DDTHH:mm" on the dealership's clock (for a datetime-local field). */
+function dealerInput(iso) {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', { timeZone: state.dealership?.timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+      .formatToParts(new Date(iso))
+      .map((x) => [x.type, x.value]),
+  );
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+
+views.appointments = async () => {
+  const filter = new URLSearchParams(location.hash.split('?')[1] || '').get('status') || 'received';
+  const all = await api('GET', '/appointments');
+  const rows = filter === 'all' ? all : all.filter((r) => r.status === filter);
+  const n = (st) => all.filter((r) => r.status === st).length;
+  const tab = (key, label, count) => `<a class="btn small ${filter === key ? 'primary' : ''}" href="#/appointments?status=${key}">${label}${count != null ? ` (${count})` : ''}</a>`;
+  view.innerHTML = `<div class="stack">
+    <div class="card"><div class="card-head" style="margin-bottom:6px"><h2>Appointment requests</h2>
+      <div class="actions">${tab('received', 'Request received', n('received'))}${tab('confirmed', 'Confirmed', n('confirmed'))}${tab('all', 'All', all.length)}</div></div>
+      <p class="small muted" style="margin:0">Customers book from the 📅 link on a vehicle post. Call them, then mark the request <strong>confirmed</strong> with the agreed time. Requests are deleted automatically after 12 months.</p></div>
+    ${
+      rows.length
+        ? rows
+            .map(
+              (r) => `<div class="card appt">
+        <div class="appt-main">
+          <div class="row"><strong>${esc(r.name)}</strong><span class="badge ${APPT_STATUS[r.status]?.[1] || ''}">${APPT_STATUS[r.status]?.[0] || esc(r.status)}</span>${r.consent_marketing ? '<span class="badge info">OK for offers</span>' : ''}</div>
+          <div class="small"><a href="tel:${esc(r.phone.replace(/[^\d+]/g, ''))}">📞 ${esc(r.phone)}</a> · <a href="mailto:${esc(r.email)}">✉️ ${esc(r.email)}</a></div>
+          <div class="small">🚗 ${esc(r.vehicle_title || 'Vehicle removed')}${r.stock_number ? ` · Stock #${esc(r.stock_number)}` : ''}</div>
+          <div class="small">🕑 Wants: <strong>${esc(dealerTime(r.preferred_at))}</strong>${r.status === 'confirmed' ? ` · ✅ Confirmed for <strong>${esc(dealerTime(r.confirmed_for))}</strong> by ${esc(r.confirmed_by || '')}` : ''}</div>
+          <div class="small muted">Received ${ago(r.created_at)} · ${r.language === 'en' ? 'English' : 'Français'}${r.source ? ` · from ${esc(r.source)}` : ''}${r.notified ? ' · email sent' : ' · ⚠️ email not sent'}</div>
+        </div>
+        <div class="row appt-actions">${
+          r.status === 'received'
+            ? `<button class="small good" data-confirm="${r.id}">Confirm…</button>`
+            : `<button class="small" data-reopen="${r.id}">Back to received</button>`
+        }<button class="small danger" data-adelete="${r.id}" aria-label="Delete">Delete</button></div>
+      </div>`,
+            )
+            .join('')
+        : `<div class="card"><div class="empty">${filter === 'received' ? 'No new requests. They appear here as soon as a customer books from a post.' : 'Nothing here yet.'}</div></div>`
+    }</div>`;
+  view.onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const r = all.find((x) => x.id === Number(b.dataset.confirm || b.dataset.reopen || b.dataset.adelete));
+    if (b.dataset.confirm) {
+      const { el, close } = openModal(
+        'Confirm the appointment',
+        `<form class="stack" id="appt-form">
+          <p class="small muted" style="margin:0">${esc(r.name)} · ${esc(r.vehicle_title)}. Enter the time you agreed on the phone.</p>
+          <label class="field"><span>Confirmed date and time (${esc(state.dealership?.timezone || '')})</span><input type="datetime-local" name="confirmed_for" required value="${esc(dealerInput(r.preferred_at))}" step="900"></label>
+          <div class="row"><span class="spacer"></span><button class="good">Mark confirmed</button></div></form>`,
+      );
+      $('#appt-form', el).onsubmit = (ev) => {
+        ev.preventDefault();
+        const confirmed_for = new FormData(ev.target).get('confirmed_for');
+        act(ev.submitter, () => api('PATCH', `/appointments/${r.id}`, { status: 'confirmed', confirmed_for }), 'Appointment confirmed').then((ok) => {
+          if (!ok) return;
+          close();
+          route();
+        });
+      };
+    }
+    if (b.dataset.reopen) act(b, () => api('PATCH', `/appointments/${r.id}`, { status: 'received' }), 'Back to received').then(route);
+    if (b.dataset.adelete && confirm(`Delete ${r.name}’s request? This can’t be undone.`)) act(b, () => api('DELETE', `/appointments/${r.id}`), 'Deleted').then(route);
+  };
+};
 
 views.autopilot = async () => {
   const [rules, dealer] = await Promise.all([api('GET', '/autopilot/rules'), api('GET', '/dealership')]);
@@ -1203,6 +1315,8 @@ views.settings = async () => {
         <label class="field"><span>Check the feed every (minutes)</span><input name="inventory_sync_minutes" type="number" min="15" max="1440" step="5" value="${esc(d.inventory_sync_minutes || 60)}"></label>
         ${d.inventory_feed_configured ? '<label class="check" style="border-radius:8px;align-self:end"><input type="checkbox" name="remove_inventory_feed" value="1"> Remove the saved feed</label>' : '<div></div>'}
         <label class="check full" style="border-radius:8px"><input type="checkbox" name="feed_marks_sold" value="1" ${d.feed_marks_sold ? 'checked' : ''}> Mark vehicles as sold when they disappear from the feed (creates “sold” celebration posts)</label>
+        <label class="field full"><span>Appointment requests are emailed to (sales manager; separate several with commas. Empty = every Dealer Admin)</span><input name="appointment_emails" value="${esc(d.appointment_emails || '')}" placeholder="sales.manager@yourdealer.ca" autocomplete="off"></label>
+        <label class="check full" style="border-radius:8px"><input type="checkbox" name="booking_links" value="1" ${d.booking_links !== 0 ? 'checked' : ''}> Add a “📅 Book a test drive” link to Facebook vehicle posts</label>
         ${state.meta.pilot_mode ? '' : `<label class="field full"><span>CRM lead email (leads from comments, DMs and reviews are forwarded in ADF/XML — the format your CRM already accepts)</span><input name="crm_lead_email" type="email" value="${esc(d.crm_lead_email || '')}" placeholder="leads@yourstore.crm-provider.com"></label>`}
         ${d.feed_last_synced_at ? `<div class="full small muted">Last feed sync ${ago(d.feed_last_synced_at)}: ${esc(d.feed_last_result)}</div>` : ''}
         ${canEdit ? '<div class="full row"><span class="spacer"></span><button class="primary">Save profile</button></div>' : ''}
@@ -1232,6 +1346,7 @@ views.settings = async () => {
     const body = Object.fromEntries(new FormData(e.target));
     body.feed_marks_sold = !!body.feed_marks_sold;
     body.remove_inventory_feed = !!body.remove_inventory_feed;
+    body.booking_links = !!body.booking_links;
     if (!body.inventory_feed_url) delete body.inventory_feed_url; // empty keeps the saved feed
     if (body.inventory_sync_minutes) body.inventory_sync_minutes = Number(body.inventory_sync_minutes);
     // Colour pickers always hold a value; only save the ones that were set or changed.
@@ -1701,7 +1816,8 @@ async function renderDetails() {
     ${
       wiz.vehicle
         ? vehicleChip(wiz.vehicle, true)
-        : `<details class="fill-from" ${wiz.details.make && !wiz.pickerOpen ? '' : 'open'}><summary>Fill in from inventory <span class="muted">(optional)</span></summary><div id="detail-picker"></div></details>`
+        : `<details class="fill-from" ${wiz.details.make && !wiz.pickerOpen ? '' : 'open'}><summary>Fill in from inventory <span class="muted">(optional)</span></summary><div id="detail-picker"></div></details>
+           <p class="small muted" style="margin:0">📅 Want a “Book a test drive” link in the post? Pick the vehicle from inventory${isAdmin() ? ', or add it first in <a href="#/inventory">Inventory → + Add vehicle</a>' : ' (a Dealer Admin can add it in Inventory)'}.</p>`
     }
     <div class="form-grid compact">${o.fields.map(fieldHtml).join('')}</div>
     <div class="field full"><span class="small muted">Photos <span class="muted">(posts with photos get far more attention; Instagram needs one)</span></span>
@@ -2228,6 +2344,7 @@ const TITLES = {
   autopilot: 'Autopilot',
   analytics: 'Analytics',
   settings: 'Accounts & Settings',
+  appointments: 'Appointments',
   team: 'Team',
   billing: 'Plan & Billing',
 };
@@ -2307,6 +2424,7 @@ async function loadShell() {
   // Pilot: only the pilot's screens are shown (the server switches the rest off too).
   $$('[data-pilot-off]').forEach((el) => (el.hidden = !!meta.pilot_mode));
   $$('[data-pilot-only]').forEach((el) => (el.hidden = !meta.pilot_mode));
+  $$('[data-admin-only]').forEach((el) => (el.hidden = state.me.role !== 'admin'));
   renderUserBox();
   renderBanner();
   $('#dealer-name').textContent = dealer.dealer_number ? `${dealer.name} · #${dealer.dealer_number}` : dealer.name;

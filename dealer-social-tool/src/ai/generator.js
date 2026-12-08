@@ -7,8 +7,19 @@ import { COPYWRITER_RULES, dealershipBrief, postRequest, objectiveRequest } from
 import { fallbackPost } from './fallback.js';
 import { OBJECTIVE_BY_KEY, missingFields, writeObjectivePost } from '../shared/objectives.js';
 import { unverifiedClaims } from './claims.js';
+import { bookingUrl } from '../services/inventory.js';
 
 const LINK_PLATFORMS = ['facebook', 'linkedin', 'x', 'google_business'];
+// Networks where a link in the caption can be clicked and there is room for the booking line.
+const BOOKING_PLATFORMS = ['facebook', 'linkedin', 'google_business'];
+const BOOKING_LABEL = { fr: '📅 Prenez rendez-vous pour un essai :', en: '📅 Book a test drive:', bilingual: '📅 Prenez rendez-vous / Book a test drive :' };
+
+/** "Book a test drive" line with the vehicle's own booking link, tagged with the network it was posted on. */
+export function bookingLine(vehicle, platform, language = 'en', dealer = {}) {
+  if (!vehicle?.booking_token || dealer.booking_links === 0 || !BOOKING_PLATFORMS.includes(platform)) return '';
+  if (vehicle.status === 'sold' || vehicle.removed_at) return '';
+  return `${BOOKING_LABEL[language] || BOOKING_LABEL.en} ${bookingUrl(vehicle, platform)}`;
+}
 
 const PostVariants = z.object({
   variants: z.array(
@@ -100,7 +111,8 @@ export async function generatePostVariants({ postType, vehicle = null, details =
           : fallbackPost({ postType, vehicle, platform, instructions, dealer }));
       // The vehicle's page on the dealership website, so people can see it (where links work in captions).
       const link = known?.detail_url && LINK_PLATFORMS.includes(platform) && !v.content.includes(known.detail_url) ? `\n\n🔗 ${known.detail_url}` : '';
-      return { ...v, content: `${v.content}${link}`, platform, hashtags: v.hashtags.map((t) => (t.startsWith('#') ? t : `#${t}`)) };
+      const booking = bookingLine(vehicle, platform, language, dealer);
+      return { ...v, content: `${v.content}${link}${booking ? `\n\n${booking}` : ''}`, platform, hashtags: v.hashtags.map((t) => (t.startsWith('#') ? t : `#${t}`)) };
     }),
   };
 }

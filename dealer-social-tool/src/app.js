@@ -15,6 +15,7 @@ import { ingestMessage } from './services/inbox.js';
 import { handleWebhook } from './services/billing.js';
 import { completeOAuth } from './services/oauth.js';
 import { PLANS } from './plans.js';
+import { bookingInfo, submitAppointment, TOKEN_RE } from './services/appointments.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(here, '..', 'public');
@@ -86,6 +87,10 @@ export function createApp() {
     res.json({ plans: PLANS, trial_days: config.trialDays, product_name: config.productName, sales_email: config.supportEmail, signup_open: config.allowSignup }),
   );
 
+  // Public booking page data and form (no login: customers open it from a vehicle post).
+  app.get('/api/public/booking/:token', (req, res) => res.json(bookingInfo(req.params.token)));
+  app.post('/api/public/booking/:token', async (req, res) => res.status(201).json(await submitAppointment(req.params.token, req.body || {}, { ip: req.ip })));
+
   app.use('/api/auth', authRoutes);
   app.use('/api/me', meRoutes);
   app.use('/api/admin', adminRoutes);
@@ -152,6 +157,7 @@ export function createApp() {
   app.get('/', page('landing.html'));
   app.get(['/login', '/signup', '/forgot', '/reset', '/invite'], page('auth.html'));
   app.get(['/privacy', '/terms', '/data-deletion'], page('legal.html'));
+  app.get('/rdv/:token', (req, res) => (TOKEN_RE.test(req.params.token) ? res.sendFile(path.join(publicDir, 'rdv.html')) : res.status(404).sendFile(path.join(publicDir, 'rdv.html'))));
   app.get('/app', (req, res) => (req.session ? res.sendFile(path.join(publicDir, 'app.html')) : res.redirect('/login')));
   app.get('/admin', (req, res) => (req.session?.user?.is_superadmin ? res.sendFile(path.join(publicDir, 'admin.html')) : res.redirect('/login')));
   app.use(express.static(publicDir, { index: false }));

@@ -616,6 +616,26 @@ fieldset:disabled input, fieldset:disabled select, fieldset:disabled textarea { 
   #toast-root { bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
 }
 
+/* ---------- public booking page (/rdv/…) ---------- */
+.booking-box { width: min(480px, 100%); gap: 14px; }
+.booking-box h1 { font-size: 24px; font-weight: 700; margin: 4px 0 0; }
+.booking-top { flex-wrap: nowrap; }
+.booking-top .l-brand { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.booking-logo { height: 28px; width: auto; max-width: 120px; object-fit: contain; }
+.booking-vehicle { display: flex; gap: 12px; align-items: center; background: var(--fill-2); border-radius: var(--radius-sm); padding: 10px; }
+.booking-vehicle img { width: 96px; height: 72px; object-fit: cover; border-radius: 8px; flex: none; }
+.booking-price { font-weight: 700; font-size: 17px; margin-top: 2px; }
+.booking-consent { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; cursor: pointer; }
+.booking-consent input { margin-top: 2px; flex: none; }
+.booking-hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+.booking-box button.primary { justify-content: center; }
+
+/* ---------- appointment requests ---------- */
+.appt { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; padding: 16px 18px; }
+.appt-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 280px; }
+.appt-main a { overflow-wrap: anywhere; }
+.appt-actions { flex: none; }
+
 .demo-bar { background: var(--warn-soft); color: var(--warn); padding: 8px 24px; font-size: 13px; border-bottom: 1px solid var(--border); }
 .demo-bar a { color: inherit; font-weight: 600; }
 .demo-strip { display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; background: var(--accent); color: #fff; padding: 10px 16px; font-size: 14px; }
